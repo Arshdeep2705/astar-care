@@ -612,7 +612,7 @@ var BUCKET = 'ac-files';   // admin PIN is checked server-side (admin-login func
 var MAX_FILE = 15 * 1024 * 1024;
 /* Which portal is this page? /admin serves the admin portal, everything else the worker portal. */
 var PORTAL = /(^|\/)admin(\/|$)/.test(location.pathname) ? 'admin' : 'worker';
-var BUILD_V = '20261116014955';   // stamped by build.sh; used to auto-reload stale PWAs
+var BUILD_V = '20261228195350';   // stamped by build.sh; used to auto-reload stale PWAs
 var VAPID_PUBLIC = 'BHILHZ1Fyu5QC3AFoqhBVYYWrfgLd6LxmSv813-Zw3xDDiFJHneLuUl5AWz4al3BB0in_NY8_eQfoQa4DXym1hI';
 
 var NOTE_TEMPLATE = [
@@ -3128,6 +3128,7 @@ function viewRoster(main){
     el('div', { 'class': 't-display' }, 'Roster'),
     el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' }, [
       state.roster.range === 'week' ? el('button', { 'class': 'btn btn-sec btn-sm', onclick: copyLastWeek }, [svgIcon(IC.grid), 'Copy last week']) : null,
+      el('button', { 'class': 'btn btn-sec btn-sm', onclick: function(){ openAddShift(); } }, [svgIcon(IC.plus), 'Add shift']),
       el('button', { 'class': 'btn btn-sec btn-sm', onclick: openSendRoster }, [svgIcon(IC.send), 'Send roster'])
     ])
   ]));
@@ -3261,6 +3262,82 @@ function gapCreateShift(row, d, btn){
     start_t: row.req.start_t, end_t: row.req.end_t, type: row.req.type }])
     .then(function(rows){ state.data.shifts.push(rows[0]); openAssign(rows[0]); })
     ["catch"](function(e){ if (btn) btn.disabled = false; toast(e.message, true); });
+}
+/* add a one-off shift at any time (owner, 28 Dec 2026) — e.g. a second visit to the same client
+   later the same day. It is linked to the client's shift type of the same kind, so flat-pay
+   clients still pay correctly, and it shows as its own chip in that day's cell. */
+function openAddShift(){
+  var days = rosterDays(), t = todayYmd();
+  var clients = state.data.clients.filter(function(c){ return c.active !== false; });
+  if (!clients.length) { toast('Add a client in Team first.', true); return; }
+  var defClient = state.roster.client !== 'all' ? state.roster.client : clients[0].id;
+  var defDate = (t >= days[0] && t <= days[days.length - 1]) ? t : days[0];
+  var clientSel = el('select', { 'class': 'sel' }, clients.map(function(c){
+    return el('option', { value: c.id, selected: c.id === defClient }, c.name);
+  }));
+  var typeSel = el('select', { 'class': 'sel' }, [['day','Day shift'],['sleepover','Sleepover']].map(function(p){
+    return el('option', { value: p[0] }, p[1]);
+  }));
+  var workerSel = el('select', { 'class': 'sel' }, [el('option', { value: '' }, 'Needs cover (assign later)')].concat(
+    state.data.workers.filter(function(w){ return w.active && !w.is_admin; })
+      .sort(function(a, b){ return a.name < b.name ? -1 : 1; })
+      .map(function(w){ return el('option', { value: w.id }, w.name); })));
+  var hoursLbl = el('p', { 'class': 'hint t-num', style: 'margin:-8px 0 14px' });
+  function updHours(){
+    var s = document.getElementById('as-start'), e = document.getElementById('as-end');
+    hoursLbl.textContent = (s && e && s.value && e.value) ? hrsFmt(shiftHours({ start_t: s.value, end_t: e.value })) + ' hours' : '';
+  }
+  var m = el('div', { 'class': 'modal', style: 'max-width:420px' }, [
+    el('div', { 'class': 'sheet-grab' }),
+    el('div', { 'class': 'modal-head' }, [
+      el('div', null, [
+        el('div', { 'class': 't-title' }, 'Add shift'),
+        el('div', { 'class': 't-cap' }, 'An extra shift at any time, on top of the usual ones')
+      ]),
+      el('button', { 'class': 'iconbtn', 'aria-label': 'Close', onclick: closeModal }, svgIcon(IC.x))
+    ]),
+    el('div', { 'class': 'modal-body' }, [
+      el('div', { 'class': 'field' }, [ el('label', null, 'Client'), clientSel ]),
+      el('div', { 'class': 'field' }, [ el('label', null, 'Date'), el('input', { 'class': 'inp', type: 'date', id: 'as-date', value: defDate }) ]),
+      el('div', { 'class': 'grid2' }, [
+        el('div', { 'class': 'field' }, [ el('label', null, 'Start'), el('input', { 'class': 'inp', type: 'time', id: 'as-start', value: '09:00', oninput: updHours }) ]),
+        el('div', { 'class': 'field' }, [ el('label', null, 'End'), el('input', { 'class': 'inp', type: 'time', id: 'as-end', value: '10:00', oninput: updHours }) ])
+      ]),
+      hoursLbl,
+      el('div', { 'class': 'field' }, [ el('label', null, 'Type'), typeSel ]),
+      el('div', { 'class': 'field' }, [ el('label', null, 'Worker'), workerSel ]),
+      el('button', { 'class': 'btn btn-pri btn-block', onclick: function(e){
+        var nd = document.getElementById('as-date').value, ns = document.getElementById('as-start').value, ne = document.getElementById('as-end').value;
+        if (!nd || !ns || !ne) { toast('Fill in the date and both times.', true); return; }
+        if (ns === ne) { toast('Start and end can’t be the same time.', true); return; }
+        var cid = clientSel.value, wid = workerSel.value || null, type = typeSel.value, btn = e.currentTarget;
+        if (state.data.shifts.some(function(o){ return o.client_id === cid && o.date === nd && o.start_t === ns && o.end_t === ne; })) {
+          toast('That shift is already on the roster.', true); return;
+        }
+        var rqs = state.data.reqs.filter(function(r){ return r.client_id === cid && r.active !== false; });
+        var rq = rqs.find(function(r){ return r.type === type; }) || rqs[0] || null;
+        var rec = { client_id: cid, req_id: rq ? rq.id : null, date: nd, start_t: ns, end_t: ne, type: type, worker_id: wid };
+        var c = clientById(cid), w = wid ? workerById(wid) : null;
+        var hidden = mondayOf(nd) > mondayOf(todayYmd()) && !weekPublished(mondayOf(nd));
+        function doAdd(){
+          busyBtn(btn, true);
+          sbIns('ac_shifts', [rec])
+            .then(function(){
+              closeModal();
+              toast('Shift added · ' + (c ? c.name : '') + ' · ' + fmtDate(nd) + ' · ' + fmtRange(ns, ne) + ' · ' + (w ? w.name : 'needs cover') +
+                (hidden ? '. Workers won’t see it until you publish that week.' : ''));
+              refresh();
+            })
+            ["catch"](function(err){ busyBtn(btn, false); toast(err.message, true); });
+        }
+        if (w && doubleBooked(w, { id: null, date: nd, start_t: ns, end_t: ne }))
+          confirmDlg('Double booking', w.name + ' already has an overlapping shift then. Add anyway?', 'Add anyway', doAdd, true);
+        else doAdd();
+      } }, 'Add shift')
+    ])
+  ]);
+  openModal(m);
+  updHours();
 }
 /* handover (end == start) and the parts of a split slot are normal; a worker overlapping their
    own other shift is a clash. Overlapping chips on one participant are simply shown side by side;
