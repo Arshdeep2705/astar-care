@@ -612,7 +612,7 @@ var BUCKET = 'ac-files';   // admin PIN is checked server-side (admin-login func
 var MAX_FILE = 15 * 1024 * 1024;
 /* Which portal is this page? /admin serves the admin portal, everything else the worker portal. */
 var PORTAL = /(^|\/)admin(\/|$)/.test(location.pathname) ? 'admin' : 'worker';
-var BUILD_V = '20261228195350';   // stamped by build.sh; used to auto-reload stale PWAs
+var BUILD_V = '20261228195837';   // stamped by build.sh; used to auto-reload stale PWAs
 var VAPID_PUBLIC = 'BHILHZ1Fyu5QC3AFoqhBVYYWrfgLd6LxmSv813-Zw3xDDiFJHneLuUl5AWz4al3BB0in_NY8_eQfoQa4DXym1hI';
 
 var NOTE_TEMPLATE = [
@@ -3578,6 +3578,27 @@ function doubleBooked(w, s){
   });
 }
 
+/* delete a shift in one go (owner, 28 Dec 2026). An empty one (no worker, nothing recorded) goes
+   straight away with Undo in the toast; anything else asks first, because the worker's notes and
+   clock times hang off it. */
+function deleteShift(s){
+  var c = clientById(s.client_id), w = s.worker_id ? workerById(s.worker_id) : null;
+  var label = (c ? c.name : 'Shift') + ' · ' + fmtDate(s.date) + ' · ' + fmtRange(s.start_t, s.end_t);
+  function go(undoable){
+    sbDel('ac_shifts', 'id=eq.' + s.id).then(function(){
+      closeModal(); refresh();
+      if (!undoable) { toast('Shift deleted · ' + label); return; }
+      toastUndo('Shift deleted · ' + label, function(){
+        sbIns('ac_shifts', [{ id: s.id, client_id: s.client_id, req_id: s.req_id, worker_id: null, date: s.date, start_t: s.start_t, end_t: s.end_t, type: s.type, note_waived: !!s.note_waived }])
+          .then(function(){ toast('Undone'); refresh(); })["catch"](function(err){ toast(err.message, true); });
+      });
+    })["catch"](function(err){ toast(err.message, true); });
+  }
+  var empty = !s.worker_id && !clocksForShift(s.id).length && !notesForShift(s.id).length && !incidentsForShift(s.id).length;
+  if (empty) go(true);
+  else confirmDlg('Delete this shift?', label + (w ? ' · ' + w.name : '') + '. It disappears from the roster and calendars.', 'Delete shift', function(){ go(false); }, true);
+}
+
 function openAssign(s){
   var c = clientById(s.client_id);
   var cands = state.data.workers.filter(function(w){ return !w.is_admin && w.active; }).map(function(w){
@@ -3596,6 +3617,11 @@ function openAssign(s){
       el('button', { 'class': 'iconbtn', 'aria-label': 'Close', onclick: closeModal }, svgIcon(IC.x))
     ]),
     el('div', { 'class': 'modal-body' }, [
+      /* everything for this shift in one place: no need to assign a worker first just to change or delete it */
+      el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px' }, [
+        el('button', { 'class': 'btn btn-sm btn-sec', onclick: function(){ openEditRoster(s); } }, 'Change date or times'),
+        el('button', { 'class': 'btn btn-sm btn-ghost', style: 'color:var(--bad)', onclick: function(){ deleteShift(s); } }, 'Delete shift')
+      ]),
       el('div', { 'class': 't-cap', style: 'margin-bottom:10px' }, 'Ranked by submitted availability for that day.'),
       el('div', { style: 'display:flex;flex-direction:column;gap:8px' }, cands.map(function(cd){
         return el('button', { 'class': 'listnote', style: 'display:flex;align-items:center;gap:10px;width:100%;text-align:left', onclick: function(){
@@ -3656,7 +3682,8 @@ function openAdminShift(s){
   if (w) {
     body.appendChild(el('div', { style: 'display:flex;align-items:center;gap:12px;margin-bottom:14px' }, [
       el('span', { 'class': 'avatar', style: 'background:' + w.colour }, initials(w.name)),
-      el('div', { style: 'flex:1;min-width:0' }, [ el('b', null, w.name), el('div', { 'class': 't-cap' }, w.email) ])
+      el('div', { style: 'flex:1;min-width:0' }, [ el('b', null, w.name), el('div', { 'class': 't-cap' }, w.email) ]),
+      el('button', { 'class': 'btn btn-sm btn-ghost', style: 'min-height:28px;padding:2px 8px;font-size:12px', onclick: function(){ openAssign(s); } }, 'Change worker')
     ]));
   } else {
     body.appendChild(el('div', { 'class': 'banner warn', style: 'margin-bottom:14px' }, [
@@ -3767,6 +3794,7 @@ function openAdminShift(s){
     el('div', { 'class': 'modal-foot', style: 'flex-wrap:wrap', 'data-shift-id': s.id }, [
       el('button', { 'class': 'btn btn-ghost', onclick: closeModal }, 'Close'),
       el('div', { 'class': 'spacer' }),
+      el('button', { 'class': 'btn btn-sm btn-ghost', style: 'color:var(--bad)', onclick: function(){ deleteShift(s); } }, 'Delete shift'),
       w ? el('button', { 'class': 'btn btn-sm btn-ghost', style: 'color:var(--bad)', title: 'Shortcut: Delete key', onclick: function(){ closeModal(); unassignShift(s); } }, 'Make Needs cover') : null,
       el('button', { 'class': 'btn btn-sec btn-sm', onclick: function(){ openNoteModal({ shift: s, worker: w || me() }); } }, 'Add note'),
       needsReminder ? el('button', { 'class': 'btn btn-sec btn-sm', onclick: function(){ openReminder(s, w); } }, [svgIcon(IC.bell), 'Send reminder']) : null,
@@ -3886,11 +3914,7 @@ function openEditRoster(s){
         s.worker_id ? el('button', { 'class': 'btn btn-sec btn-block', onclick: function(){
           sbUpd('ac_shifts', 'id=eq.' + s.id, { worker_id: null }).then(function(){ closeModal(); toast('Worker removed — the slot now needs cover'); refresh(); })["catch"](function(e){ toast(e.message, true); });
         } }, 'Remove the worker (needs cover)') : null,
-        el('button', { 'class': 'btn btn-danger btn-block', onclick: function(){
-          confirmDlg('Delete this shift?', 'It disappears from the roster and calendars.', 'Delete shift', function(){
-            sbDel('ac_shifts', 'id=eq.' + s.id).then(function(){ closeModal(); toast('Shift deleted'); refresh(); })["catch"](function(e){ toast(e.message, true); });
-          }, true);
-        } }, 'Delete this shift')
+        el('button', { 'class': 'btn btn-danger btn-block', onclick: function(){ deleteShift(s); } }, 'Delete this shift')
       ])
     ])
   ]);
