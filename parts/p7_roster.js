@@ -198,7 +198,7 @@ var rosterNotice = { base: null, timer: null };
 function rosterSnap(){
   var map = {};
   state.data.shifts.forEach(function(s){ map[s.id] = { worker_id: s.worker_id, client_id: s.client_id, date: s.date, start_t: s.start_t, end_t: s.end_t }; });
-  return { from: state.win ? state.win.from : '', to: state.win ? state.win.to : '', n: state.data.shifts.length, map: map };
+  return { from: state.win ? state.win.from : '', to: state.win ? state.win.to : '', map: map };
 }
 function rosterDiff(base, cur){
   var per = {}, n = 0, now = Date.now(), thisWeek = mondayOf(todayYmd());
@@ -239,9 +239,7 @@ function rosterNoticeSend(){
   var base = rosterNotice.base;
   rosterNotice.base = null; clearTimeout(rosterNotice.timer);
   if (!base || !isAdmin()) return;
-  var cur = rosterSnap();
-  if (base.n >= 1000 || cur.n >= 1000) return;             // the list may have been cut short by the server: never guess
-  var d = rosterDiff(base, cur), ids = Object.keys(d.per);
+  var d = rosterDiff(base, rosterSnap()), ids = Object.keys(d.per);
   if (!ids.length) return;
   if (d.n > 60) { toast('A lot of shifts changed at once, so workers were not notified. Use Send roster.', true); return; }
   var names = [];

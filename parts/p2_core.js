@@ -339,6 +339,11 @@ function loadSession(){
 function clearSession(){ try { localStorage.removeItem('ac_session_' + PORTAL); localStorage.removeItem('ac_session'); } catch(e){} }
 
 /* ================= data loading ================= */
+/* sort rows by one text column (dates and timestamps sort correctly as text); ties keep the
+   order they arrived in (by id), so the result is the same on every load */
+function sortRows(rows, key, desc){
+  return rows.sort(function(a, b){ return a[key] === b[key] ? 0 : ((a[key] < b[key]) === !desc ? -1 : 1); });
+}
 function loadAll(){
   // only the FIRST load may show the skeleton / error screen — background
   // refreshes keep the current view and fail silently (data stays)
@@ -353,18 +358,21 @@ function loadAll(){
     sbSel('ac_clients', 'select=*&order=name'),
     sbSel('ac_reqs', 'select=*&active=is.true&order=start_t'),
     sbSel('ac_workers', 'select=*&order=name'),
-    sbSel('ac_shifts', 'select=*&date=gte.' + from + '&date=lte.' + to + '&order=date'),
-    sbSel('ac_note_entries', 'select=*&order=created_at.desc&limit=2000'),
+    /* the server returns at most 1,000 rows per request, so the lists that keep growing are read
+       in pages (sbSelAll) and sorted here — otherwise the newest shifts and clock records would
+       silently stop loading once a list passed 1,000 (found 28 Dec 2026) */
+    sbSelAll('ac_shifts', 'select=*&date=gte.' + from + '&date=lte.' + to).then(function(rows){ return sortRows(rows, 'date'); }),
+    sbSelAll('ac_note_entries', 'select=*').then(function(rows){ return sortRows(rows, 'created_at', true); }),
     sbSel('ac_incident_forms', 'select=*&order=created_at.desc&limit=1000'),
     sbSel('ac_reminders', 'select=*&order=created_at.desc&limit=500'),
     sbSel('ac_flags', 'select=*&order=created_at.desc&limit=100'),
     sbSel('ac_availability', 'select=*'),
-    sbSel('ac_clock', 'select=*&order=at'),
+    sbSelAll('ac_clock', 'select=*').then(function(rows){ return sortRows(rows, 'at'); }),
     sbSel('ac_invoices', 'select=*'),
     sbSel('ac_enums', 'select=*'),
-    sbSel('ac_near_misses', 'select=*&order=created_at.desc&limit=2000'),
-    sbSel('ac_care_logs', 'select=*&limit=5000'),
-    sbSel('ac_overnight_logs', 'select=*&limit=5000'),
+    sbSelAll('ac_near_misses', 'select=*').then(function(rows){ return sortRows(rows, 'created_at', true); }),
+    sbSelAll('ac_care_logs', 'select=*'),
+    sbSelAll('ac_overnight_logs', 'select=*'),
     state.auth && state.auth.mode === 'admin'
       ? sbSel('ac_care_roster', 'select=*&date=gte.' + from + '&date=lte.' + to + '&order=date')["catch"](function(){ return []; })
       : Promise.resolve([]),
