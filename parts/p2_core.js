@@ -390,7 +390,13 @@ function loadAll(){
     if (initial) state.loadErr = e.message || 'Could not load data';
   });
 }
-function refresh(){ return loadAll().then(render); }
+/* every admin action ends here, so this is also where a roster change is noticed: the shifts
+   as they were before the reload go to rosterChangeSeen() (p7_roster.js), which tells the
+   affected workers. Never on the first load (nothing to compare with). */
+function refresh(){
+  var before = (isAdmin() && state.data.workers.length) ? rosterSnap() : null;
+  return loadAll().then(function(){ if (before) rosterChangeSeen(before); }).then(render);
+}
 /* widen the loaded shift window when navigation leaves it */
 function ensureWindow(dateStr){
   var w = state.win;

@@ -612,7 +612,7 @@ var BUCKET = 'ac-files';   // admin PIN is checked server-side (admin-login func
 var MAX_FILE = 15 * 1024 * 1024;
 /* Which portal is this page? /admin serves the admin portal, everything else the worker portal. */
 var PORTAL = /(^|\/)admin(\/|$)/.test(location.pathname) ? 'admin' : 'worker';
-var BUILD_V = '20261228202607';   // stamped by build.sh; used to auto-reload stale PWAs
+var BUILD_V = '20261228204748';   // stamped by build.sh; used to auto-reload stale PWAs
 var VAPID_PUBLIC = 'BHILHZ1Fyu5QC3AFoqhBVYYWrfgLd6LxmSv813-Zw3xDDiFJHneLuUl5AWz4al3BB0in_NY8_eQfoQa4DXym1hI';
 
 var NOTE_TEMPLATE = [
@@ -996,7 +996,13 @@ function loadAll(){
     if (initial) state.loadErr = e.message || 'Could not load data';
   });
 }
-function refresh(){ return loadAll().then(render); }
+/* every admin action ends here, so this is also where a roster change is noticed: the shifts
+   as they were before the reload go to rosterChangeSeen() (p7_roster.js), which tells the
+   affected workers. Never on the first load (nothing to compare with). */
+function refresh(){
+  var before = (isAdmin() && state.data.workers.length) ? rosterSnap() : null;
+  return loadAll().then(function(){ if (before) rosterChangeSeen(before); }).then(render);
+}
 /* widen the loaded shift window when navigation leaves it */
 function ensureWindow(dateStr){
   var w = state.win;
@@ -3226,6 +3232,75 @@ function unpublishWeek(mon){
       ["catch"](function(err){ toast(err.message, true); });
   }, true);
 }
+
+/* ROSTER CHANGE NOTICES (owner, 28 Dec 2026): whenever a worker's upcoming shifts change (a
+   shift added, removed, given to someone else or re-timed) that worker gets one notification.
+   Every roster action ends in refresh(), which hands the shifts as they were before the reload
+   to rosterChangeSeen(). The notice goes out a few seconds after the last change and is built
+   from the NET difference, so several edits make one notification and an Undo makes none.
+   Skipped: shifts in a future week that is not published yet (Publish tells those workers)
+   and shifts that have already finished. */
+var rosterNotice = { base: null, timer: null };
+function rosterSnap(){
+  var map = {};
+  state.data.shifts.forEach(function(s){ map[s.id] = { worker_id: s.worker_id, client_id: s.client_id, date: s.date, start_t: s.start_t, end_t: s.end_t }; });
+  return { from: state.win ? state.win.from : '', to: state.win ? state.win.to : '', n: state.data.shifts.length, map: map };
+}
+function rosterDiff(base, cur){
+  var per = {}, n = 0, now = Date.now(), thisWeek = mondayOf(todayYmd());
+  function tell(wid, line){ (per[wid] = per[wid] || []).push(line); n++; }
+  function live(s){   /* a shift its worker can see and that has not finished */
+    if (!s || !s.worker_id) return false;
+    if (s.date < base.from || s.date > base.to) return false;        // outside what was loaded before
+    var m = mondayOf(s.date);
+    if (m > thisWeek && !weekPublished(m)) return false;
+    return shiftEndDate(s).getTime() > now;
+  }
+  function lbl(s){ var c = clientById(s.client_id); return (c ? c.name : 'Shift') + ' · ' + fmtDate(s.date) + ' · ' + fmtRange(s.start_t, s.end_t); }
+  var ids = {};
+  Object.keys(base.map).forEach(function(id){ ids[id] = 1; });
+  Object.keys(cur.map).forEach(function(id){ ids[id] = 1; });
+  Object.keys(ids).forEach(function(id){
+    var a = base.map[id], b = cur.map[id], la = live(a), lb = live(b);
+    if (la && lb && a.worker_id === b.worker_id) {
+      if (a.date !== b.date || a.start_t !== b.start_t || a.end_t !== b.end_t)
+        tell(b.worker_id, 'Changed: ' + lbl(b) + ' (was ' + (a.date !== b.date ? fmtDate(a.date) + ' · ' : '') + fmtRange(a.start_t, a.end_t) + ')');
+      return;
+    }
+    if (la) tell(a.worker_id, 'Removed: ' + lbl(a));
+    if (lb) tell(b.worker_id, 'New shift: ' + lbl(b));
+  });
+  return { per: per, n: n };
+}
+function rosterChangeSeen(before){
+  if (!isAdmin()) { rosterNotice.base = null; return; }
+  if (!rosterNotice.base) {
+    if (!rosterDiff(before, rosterSnap()).n) return;     // nothing a worker would notice
+    rosterNotice.base = before;
+  }
+  clearTimeout(rosterNotice.timer);
+  rosterNotice.timer = setTimeout(rosterNoticeSend, 9000);   // just past the 7 s Undo
+}
+function rosterNoticeSend(){
+  var base = rosterNotice.base;
+  rosterNotice.base = null; clearTimeout(rosterNotice.timer);
+  if (!base || !isAdmin()) return;
+  var cur = rosterSnap();
+  if (base.n >= 1000 || cur.n >= 1000) return;             // the list may have been cut short by the server: never guess
+  var d = rosterDiff(base, cur), ids = Object.keys(d.per);
+  if (!ids.length) return;
+  if (d.n > 60) { toast('A lot of shifts changed at once, so workers were not notified. Use Send roster.', true); return; }
+  var names = [];
+  ids.forEach(function(wid){
+    var lines = d.per[wid], w = workerById(wid);
+    if (!w) return;
+    names.push(firstName(w.name));
+    sendPush([wid], 'Your roster has changed', lines.slice(0, 3).join('\n') + (lines.length > 3 ? '\n+' + (lines.length - 3) + ' more. Open Astar Care to see your shifts.' : ''));
+  });
+  if (names.length) toast('Roster change sent to ' + names.join(', '));
+}
+/* leaving the app straight after an edit still sends the notice */
+document.addEventListener('visibilitychange', function(){ if (document.hidden && rosterNotice.base) rosterNoticeSend(); });
 
 /* one tap fills the visible week with last week's shifts (same workers),
    skipping any slot that already has a shift */
