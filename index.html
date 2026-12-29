@@ -612,7 +612,7 @@ var BUCKET = 'ac-files';   // admin PIN is checked server-side (admin-login func
 var MAX_FILE = 15 * 1024 * 1024;
 /* Which portal is this page? /admin serves the admin portal, everything else the worker portal. */
 var PORTAL = /(^|\/)admin(\/|$)/.test(location.pathname) ? 'admin' : 'worker';
-var BUILD_V = '20261228205159';   // stamped by build.sh; used to auto-reload stale PWAs
+var BUILD_V = '20261229112407';   // stamped by build.sh; used to auto-reload stale PWAs
 var VAPID_PUBLIC = 'BHILHZ1Fyu5QC3AFoqhBVYYWrfgLd6LxmSv813-Zw3xDDiFJHneLuUl5AWz4al3BB0in_NY8_eQfoQa4DXym1hI';
 
 var NOTE_TEMPLATE = [
@@ -6140,12 +6140,14 @@ if (typeof module !== 'undefined' && module.exports) module.exports = { evBuildD
    Four tabs (Overview · Overnight · Incidents · Near misses), one toolbar, one coverage line.
    Every figure comes from p9a_metrics.js (metrics-v3). Source import, review, checks and report
    versions live behind "Manage data" so the dashboard stays a dashboard. */
-var SUM_PAGE = 1000;
 var SUM_TABS = [['report', 'Report'], ['overview', 'Overview'], ['overnight', 'Overnight'], ['incidents', 'Incidents'], ['near', 'Near misses']];
 
+/* The page size lives INSIDE the function on purpose: loadAll() calls this during boot, which
+   runs before this file's own top-level lines have run, so a variable declared up here is still
+   undefined then (28 Dec 2026: "limit=undefined" came back empty and workers saw no shifts). */
 function sbSelAll(table, query){
-  var all = [];
-  function page(off){ return sbSel(table, query + '&order=id&limit=' + SUM_PAGE + '&offset=' + off).then(function(rows){ rows = rows || []; all = all.concat(rows); return rows.length === SUM_PAGE ? page(off + SUM_PAGE) : all; }); }
+  var SIZE = 1000, all = [];
+  function page(off){ return sbSel(table, query + '&order=id&limit=' + SIZE + '&offset=' + off).then(function(rows){ rows = rows || []; all = all.concat(rows); return rows.length === SIZE ? page(off + SIZE) : all; }); }
   return page(0);
 }
 function sumState(){

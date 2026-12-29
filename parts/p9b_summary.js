@@ -2,12 +2,14 @@
    Four tabs (Overview · Overnight · Incidents · Near misses), one toolbar, one coverage line.
    Every figure comes from p9a_metrics.js (metrics-v3). Source import, review, checks and report
    versions live behind "Manage data" so the dashboard stays a dashboard. */
-var SUM_PAGE = 1000;
 var SUM_TABS = [['report', 'Report'], ['overview', 'Overview'], ['overnight', 'Overnight'], ['incidents', 'Incidents'], ['near', 'Near misses']];
 
+/* The page size lives INSIDE the function on purpose: loadAll() calls this during boot, which
+   runs before this file's own top-level lines have run, so a variable declared up here is still
+   undefined then (28 Dec 2026: "limit=undefined" came back empty and workers saw no shifts). */
 function sbSelAll(table, query){
-  var all = [];
-  function page(off){ return sbSel(table, query + '&order=id&limit=' + SUM_PAGE + '&offset=' + off).then(function(rows){ rows = rows || []; all = all.concat(rows); return rows.length === SUM_PAGE ? page(off + SUM_PAGE) : all; }); }
+  var SIZE = 1000, all = [];
+  function page(off){ return sbSel(table, query + '&order=id&limit=' + SIZE + '&offset=' + off).then(function(rows){ rows = rows || []; all = all.concat(rows); return rows.length === SIZE ? page(off + SIZE) : all; }); }
   return page(0);
 }
 function sumState(){
